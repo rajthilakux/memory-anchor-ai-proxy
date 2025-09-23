@@ -1,53 +1,82 @@
-// server.js (CommonJS - ready for Render)
-const express = require('express');
-const fetch = require('node-fetch');
-const cors = require('cors');
+// server.js (inside memory-anchor-ai-proxy)
+
+const express = require("express");
+const cors = require("cors");
+const fetch = require("node-fetch"); // make sure installed: npm install node-fetch
 
 const app = express();
-app.use(cors()); // allow requests from extension/popup
+app.use(cors());
 app.use(express.json());
 
-const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY;
-if (!DEEPSEEK_API_KEY) {
-  console.warn('Warning: DEEPSEEK_API_KEY not set in env');
+// Health check
+app.get("/", (req, res) => {
+  res.send("Memory Anchor AI Proxy is running 🚀");
+});
+
+// Helper: call DeepSeek API
+async function callDeepSeek(prompt) {
+  const resp = await fetch("https://api.deepseek.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${process.env.DEEPSEEK_API_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: "deepseek-chat",   // adjust model if needed
+      messages: [{ role: "user", content: prompt }]
+    })
+  });
+
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(`DeepSeek API error ${resp.status}: ${text}`);
+  }
+
+  const data = await resp.json();
+  return data.choices[0].message.content.trim();
 }
 
-app.post('/ai', async (req, res) => {
+// Endpoint: Summarize
+app.post("/api/summarize", async (req, res) => {
   try {
-    const { action, text } = req.body || {};
-    if (!text) return res.status(400).json({ error: 'Missing text' });
-
-    // Only implement summarize for now
-    let prompt = text;
-    if (action === 'summarize') {
-      prompt = `Summarize the following text into a short concise paragraph (2-4 sentences):\n\n${text}`;
-    }
-
-    const apiRes = await fetch('https://api.deepseek.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${DEEPSEEK_API_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'deepseek-chat',
-        messages: [{ role: 'user', content: prompt }],
-        max_tokens: 300
-      })
-    });
-
-    const json = await apiRes.json();
-    // Expected structure similar to OpenAI: choices[0].message.content
-    const result = json?.choices?.[0]?.message?.content ?? (json?.result ?? null);
-
+    const { text } = req.body;
+    if (!text) return res.status(400).json({ error: "Missing text" });
+    const prompt = `Summarize the following text clearly:\n\n${text}`;
+    const result = await callDeepSeek(prompt);
     res.json({ result });
   } catch (err) {
-    console.error('AI proxy error', err);
-    res.status(500).json({ error: 'AI request failed' });
+    res.status(500).json({ error: err.message });
   }
 });
 
-const port = process.env.PORT || 3000;
-app.listen(port, () => {
-  console.log(`AI proxy listening on port ${port}`);
+// Endpoint: Rewrite
+app.post("/api/rewrite", async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text) return res.status(400).json({ error: "Missing text" });
+    const prompt = `Rewrite this text for clarity and conciseness:\n\n${text}`;
+    const result = await callDeepSeek(prompt);
+    res.json({ result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Endpoint: Translate
+app.post("/api/translate", async (req, res) => {
+  try {
+    const { text, targetLang = "French" } = req.body;
+    if (!text) return res.status(400).json({ error: "Missing text" });
+    const prompt = `Translate the following text into ${targetLang}:\n\n${text}`;
+    const result = await callDeepSeek(prompt);
+    res.json({ result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Start server
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`✅ Server running on port ${PORT}`);
 });
